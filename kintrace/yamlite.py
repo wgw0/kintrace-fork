@@ -9,7 +9,8 @@ Supported (and that is all kintrace files use):
   - key: v                    # top-level list of flat maps (leads.yaml)
     other: [x, y]
 
-If PyYAML is installed it is used instead, so richer YAML still works.
+If PyYAML is installed it is tried first, so richer YAML still works; text it
+rejects falls back to this lenient reader.
 """
 from __future__ import annotations
 
@@ -20,6 +21,16 @@ try:  # pragma: no cover - optional
     import yaml as _pyyaml  # type: ignore
 except Exception:  # noqa: BLE001
     _pyyaml = None
+
+if _pyyaml is not None:
+
+    class _StrDateLoader(_pyyaml.SafeLoader):
+        """SafeLoader that keeps bare dates (2026-11-30) as strings, like the built-in reader."""
+
+    _StrDateLoader.yaml_implicit_resolvers = {
+        k: [(tag, rx) for tag, rx in v if tag != "tag:yaml.org,2002:timestamp"]
+        for k, v in _pyyaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
 
 
 def _scalar(s: str):
@@ -73,7 +84,12 @@ def _value(s: str):
 
 def loads(text: str):
     if _pyyaml is not None:
-        return _pyyaml.safe_load(text)
+        try:
+            return _pyyaml.load(text, Loader=_StrDateLoader)
+        except _pyyaml.YAMLError:
+            # PyYAML is strict (e.g. rejects `title: A: b`); the lenient built-in
+            # reader accepts the plain-text values agents routinely write.
+            pass
     lines = [ln.rstrip("\n") for ln in text.splitlines()]
     lines = [ln for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
     if not lines:
